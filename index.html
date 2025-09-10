@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Captura Evidencia - Vista previa</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif; text-align:center; padding:20px}
+    video{width:80%; max-width:720px; border-radius:6px; border:1px solid #333}
+    .controls{margin-top:12px}
+    button{margin:6px; padding:10px 16px; font-size:15px}
+    .error{color:#b00020; font-weight:600; margin-top:16px}
+  </style>
+</head>
+<body>
+  <h2>Captura de Evidencia</h2>
+  <p>Permite acceso a tu cámara y micrófono para vista previa y captura.</p>
+
+  <video id="preview" autoplay playsinline></video>
+
+  <div class="controls">
+    <button id="btnFoto">📷 Tomar foto</button>
+    <button id="btnRec">⏺️ Grabar video</button>
+    <button id="btnStop" disabled>⏹️ Detener</button>
+  </div>
+
+  <div id="message" aria-live="polite"></div>
+
+  <canvas id="canvas" style="display:none"></canvas>
+
+  <script>
+    const preview = document.getElementById('preview');
+    const btnFoto = document.getElementById('btnFoto');
+    const btnRec = document.getElementById('btnRec');
+    const btnStop = document.getElementById('btnStop');
+    const message = document.getElementById('message');
+    const canvas = document.getElementById('canvas');
+
+    let stream=null, mediaRecorder=null, chunks=[];
+
+    function postToParent(obj){
+      try{ window.parent.postMessage(obj, "*"); } catch(e){ console.warn(e); }
+    }
+
+    async function startCapture(){
+      try{
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: true });
+        preview.srcObject = stream;
+        message.textContent = "";
+        postToParent({ type: "permission", status: "granted" });
+        btnFoto.disabled = false;
+        btnRec.disabled = false;
+      }catch(err){
+        preview.style.display = "none";
+        message.innerHTML = '<div class="error">❌ Permisos denegados para cámara/micrófono. <button onclick="location.reload()">Reintentar</button></div>';
+        postToParent({ type: "permission", status: "denied", error: err.name || err.message });
+        btnFoto.disabled = true;
+        btnRec.disabled = true;
+      }
+    }
+
+    // Foto
+    btnFoto.addEventListener('click', () => {
+      if(!stream) return;
+      const vw = preview.videoWidth || 1280;
+      const vh = preview.videoHeight || 720;
+      canvas.width = vw; canvas.height = vh;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(preview, 0, 0, vw, vh);
+      const dataUrl = canvas.toDataURL('image/png');
+      postToParent({ type: "capture", mediaType: "image", fileName: `photo_${Date.now()}.png`, dataUrl });
+      message.textContent = "📷 Foto tomada y enviada.";
+    });
+
+    // Video
+    btnRec.addEventListener('click', () => {
+      if(!stream) return;
+      if(!mediaRecorder || mediaRecorder.state === "inactive"){
+        chunks = [];
+        try {
+          mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus' });
+        } catch(e) {
+          mediaRecorder = new MediaRecorder(stream);
+        }
+        mediaRecorder.ondataavailable = e => { if(e.data && e.data.size) chunks.push(e.data); };
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(chunks, { type: 'video/webm' });
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            postToParent({ type: "capture", mediaType: "video", fileName: `video_${Date.now()}.webm`, dataUrl: reader.result });
+            message.textContent = "🎬 Video capturado y enviado.";
+          };
+          reader.readAsDataURL(blob);
+        };
+        mediaRecorder.start();
+        btnRec.textContent = "⏺️ Grabando...";
+        btnStop.disabled = false;
+      } else {
+        mediaRecorder.stop();
+      }
+    });
+
+    btnStop.addEventListener('click', () => {
+      if(mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+      btnRec.textContent = "⏺️ Grabar video";
+      btnStop.disabled = true;
+    });
+
+    // Inicia intento
+    startCapture();
+
+    // Permite que Appian envíe "reset" si queremos recargar desde la UI padre
+    window.addEventListener('message', (e) => {
+      if(e.data === 'reset') location.reload();
+    });
+  </script>
+</body>
+</html>
